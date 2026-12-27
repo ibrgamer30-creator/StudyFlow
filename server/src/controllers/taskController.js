@@ -7,14 +7,33 @@ import {
   deleteTask,
 } from "../models/taskModel.js";
 
-const ALLOWED_STATUSES = new Set(["todo", "in_progress", "done"]);
+const ALLOWED_STATUSES = new Set([
+  "todo",
+  "in_progress",
+  "done",
+  "pending",
+  "completed",
+]);
+
+const ALLOWED_PRIORITIES = new Set(["low", "medium", "high"]);
+
+function normalizePayload(body) {
+  const statusMap = { pending: "todo", completed: "done" };
+  return {
+    ...body,
+    status:
+      typeof body.status === "string"
+        ? (statusMap[body.status] ?? body.status)
+        : body.status,
+  };
+}
 
 function validatePayload(body, { partial = false } = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return "Request body must be a JSON object";
   }
 
-  const { title, status } = body;
+  const { title, status, priority, description, dueDate } = body;
 
   if (!partial || title !== undefined) {
     if (typeof title !== "string" || title.trim().length === 0) {
@@ -26,6 +45,18 @@ function validatePayload(body, { partial = false } = {}) {
     if (typeof status !== "string" || !ALLOWED_STATUSES.has(status)) {
       return "Field 'status' must be one of: todo, in_progress, done";
     }
+  }
+
+  if (priority !== undefined && !ALLOWED_PRIORITIES.has(priority)) {
+    return "Field 'priority' must be one of: low, medium, high";
+  }
+
+  if (description !== undefined && typeof description !== "string") {
+    return "Field 'description' must be a string";
+  }
+
+  if (dueDate !== undefined && typeof dueDate !== "string") {
+    return "Field 'dueDate' must be a string";
   }
 
   if (partial && title === undefined && status === undefined) {
@@ -73,7 +104,7 @@ export function create(req, res, next) {
       return res.status(400).json({ error });
     }
 
-    const created = createTask(req.body);
+    const created = createTask(normalizePayload(req.body));
     return res.status(201).json({ data: created });
   } catch (err) {
     return next(err);
@@ -87,7 +118,7 @@ export function replace(req, res, next) {
       return res.status(400).json({ error });
     }
 
-    const updated = replaceTask(req.taskId, req.body);
+    const updated = replaceTask(req.taskId, normalizePayload(req.body));
     if (!updated) {
       return res
         .status(404)
@@ -106,7 +137,7 @@ export function patch(req, res, next) {
       return res.status(400).json({ error });
     }
 
-    const updated = updateTask(req.taskId, req.body);
+    const updated = updateTask(req.taskId, normalizePayload(req.body));
     if (!updated) {
       return res
         .status(404)

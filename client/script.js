@@ -16,6 +16,16 @@ let tasks = [];
 let currentFilter = "all";
 let editingTaskId = null;
 
+function isDoneStatus(status) {
+  return status === "done" || status === "completed";
+}
+
+function normalizeStatus(status) {
+  if (status === "completed") return "done";
+  if (status === "pending") return "todo";
+  return status || "todo";
+}
+
 async function apiRequest(url, options = {}) {
   const response = await fetch(url, {
     ...options,
@@ -30,7 +40,7 @@ async function apiRequest(url, options = {}) {
 
     try {
       const errorData = await response.json();
-      errorMessage = errorData.message || errorMessage;
+      errorMessage = errorData.error || errorData.message || errorMessage;
     } catch {
       // Keep the default error message.
     }
@@ -60,7 +70,7 @@ function getTaskId(task) {
 }
 
 function updateStatistics() {
-  const completed = tasks.filter((task) => task.status === "completed").length;
+  const completed = tasks.filter((task) => isDoneStatus(task.status)).length;
 
   document.getElementById("totalCount").textContent = tasks.length;
   document.getElementById("completedCount").textContent = completed;
@@ -89,11 +99,15 @@ function renderTasks() {
 
   const filteredTasks = tasks.filter((task) => {
     const matchesSearch =
-      task.title.toLowerCase().includes(searchTerm) ||
+      (task.title || "").toLowerCase().includes(searchTerm) ||
       (task.description || "").toLowerCase().includes(searchTerm);
 
+    const done = isDoneStatus(task.status);
     const matchesFilter =
-      currentFilter === "all" || task.status === currentFilter;
+      currentFilter === "all" ||
+      (currentFilter === "completed" && done) ||
+      (currentFilter === "pending" && !done) ||
+      task.status === currentFilter;
 
     return matchesSearch && matchesFilter;
   });
@@ -124,13 +138,16 @@ function renderTasks() {
 
     const meta = createElement("div", "task-meta");
 
+    const priorityValue = task.priority || "medium";
     const priority = createElement(
       "span",
-      `tag ${task.priority}`,
-      `${task.priority} priority`,
+      `tag ${priorityValue}`,
+      `${priorityValue} priority`,
     );
 
-    const status = createElement("span", `tag ${task.status}`, task.status);
+    const done = isDoneStatus(task.status);
+    const statusLabel = done ? "completed" : "pending";
+    const status = createElement("span", `tag ${statusLabel}`, statusLabel);
 
     meta.append(priority, status);
 
@@ -143,16 +160,14 @@ function renderTasks() {
     const actions = createElement("div", "task-actions");
 
     const editButton = createElement("button", "action-button", "Edit");
-
     editButton.type = "button";
     editButton.addEventListener("click", () => openEditDialog(task));
 
     const statusButton = createElement(
       "button",
       "action-button",
-      task.status === "completed" ? "Reopen" : "Complete",
+      done ? "Reopen" : "Complete",
     );
-
     statusButton.type = "button";
     statusButton.addEventListener("click", () => toggleTask(task));
 
@@ -161,7 +176,6 @@ function renderTasks() {
       "action-button delete",
       "Delete",
     );
-
     deleteButton.type = "button";
     deleteButton.addEventListener("click", () => deleteTask(task));
 
@@ -175,13 +189,17 @@ async function loadTasks() {
   taskList.innerHTML = '<div class="loading">Loading tasks...</div>';
 
   try {
-    const data = await apiRequest(API_URL);
+    const q = searchInput.value.trim();
+    const url = q ? `${API_URL}?search=${encodeURIComponent(q)}` : API_URL;
+    const payload = await apiRequest(url);
 
-    tasks = Array.isArray(data)
-      ? data
-      : Array.isArray(data.tasks)
-        ? data.tasks
-        : [];
+    tasks = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.data)
+        ? payload.data
+        : Array.isArray(payload?.tasks)
+          ? payload.tasks
+          : [];
 
     renderTasks();
   } catch (error) {
@@ -223,11 +241,11 @@ async function saveTask(event) {
   const formData = new FormData(taskForm);
 
   const taskData = {
-    title: formData.get("title").trim(),
-    description: formData.get("description").trim(),
-    priority: formData.get("priority"),
-    dueDate: formData.get("dueDate"),
-    status: "pending",
+    title: String(formData.get("title") || "").trim(),
+    description: String(formData.get("description") || "").trim(),
+    priority: formData.get("priority") || "medium",
+    dueDate: formData.get("dueDate") || "",
+    status: "todo",
   };
 
   if (!taskData.title) {
@@ -243,7 +261,7 @@ async function saveTask(event) {
         (task) => getTaskId(task) === editingTaskId,
       );
 
-      taskData.status = existingTask?.status || "pending";
+      taskData.status = normalizeStatus(existingTask?.status || "todo");
 
       await apiRequest(`${API_URL}/${editingTaskId}`, {
         method: "PUT",
@@ -271,12 +289,14 @@ async function saveTask(event) {
 }
 
 async function toggleTask(task) {
+  const nextStatus = isDoneStatus(task.status) ? "todo" : "done";
+
   const updatedTask = {
     title: task.title,
     description: task.description || "",
-    priority: task.priority,
+    priority: task.priority || "medium",
     dueDate: task.dueDate || "",
-    status: task.status === "completed" ? "pending" : "completed",
+    status: nextStatus,
   };
 
   try {
@@ -318,7 +338,11 @@ cancelDialogBtn.addEventListener("click", () => taskDialog.close());
 
 taskForm.addEventListener("submit", saveTask);
 
-searchInput.addEventListener("input", renderTasks);
+let searchTimer = null;
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadTasks, 200);
+});
 
 document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => {
